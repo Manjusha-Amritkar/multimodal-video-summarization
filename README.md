@@ -1,171 +1,318 @@
-# Reconstruction-Aware Multi-Head Attention for Unsupervised Video Summarization
+# Multimodal Video Summarization
+
+An unsupervised video summarization project that combines visual and audio information to identify important portions of a video and generate a shorter summary.
+
+The project retains the original video-only summarization pipeline and adds an audio feature and reconstruction branch, followed by multimodal score fusion and summary selection.
 
 ## Overview
 
-This repository presents an **unsupervised video summarization framework** based on **Bidirectional LSTM (BiLSTM)** and **multi-head self-attention**, trained using **reconstruction error** as the learning signal.
+The system has three main stages:
 
-The model learns temporal dependencies in video content by reconstructing CNN-extracted frame features. Frames and segments that are difficult to reconstruct are treated as more **informative**, enabling the generation of compact and meaningful video summaries **without requiring labeled training data**.
+1. **Video branch:** extracts or loads 2048-dimensional frame features and uses a BiLSTM with multi-head attention to reconstruct them.
+2. **Audio branch:** converts audio into 13-dimensional MFCC feature sequences and uses a BiLSTM with multi-head attention to reconstruct them.
+3. **Multimodal summarization:** calculates reconstruction-error importance scores, aligns audio scores with video frames, fuses the scores, and selects summary segments.
 
-The approach is evaluated on benchmark datasets using **user-annotated summaries** and **F1-score–based metrics**.
+The implementation includes evaluation entry points for the SumMe and TVSum datasets.
+
+## Datasets
+
+The project uses video summarization benchmarks for evaluation and the ESC-50 environmental-sound collection as the documented source for audio data.
+
+### Video datasets
+
+#### SumMe
+
+- **25 consumer videos** depicting real-life scenarios.
+- Each video has multiple user-created ground-truth summaries.
+- Average video duration is approximately **2 minutes**.
+- Used to evaluate generated summaries against human annotations.
+- The evaluation code reports precision, recall, and F1-score.
+
+Dataset: [SumMe (Zenodo)](https://zenodo.org/records/4884870)
+
+#### TVSum
+
+- **50 videos** spanning **10 semantic categories**, including topics such as sports, news, and cooking.
+- Each video has importance annotations from **20 users**, using scores from **1 to 5**.
+- The evaluation code reads the `ydata-tvsum50.mat` annotation file.
+
+Dataset: [TVSum (Kaggle)](https://www.kaggle.com/datasets/andreymasyutin/tvsum-dataset)
+
+### Audio dataset: ESC-50 (Kaggle version)
+
+The audio dataset linked for this project is [Environmental Sound Classification 50 on Kaggle](https://www.kaggle.com/datasets/mmoreaux/environmental-sound-classification-50), which is a processed version of the **ESC-50** environmental sound dataset.
+
+The Kaggle distribution differs in file organization from the original ESC-50 release:
+
+- It contains **50 WAV files**, one file for each sound class.
+- Each WAV file concatenates **40 sound recordings**, each **5 seconds** long.
+- Therefore, each class-level WAV file is approximately **200 seconds (3 minutes 20 seconds)** long.
+- The audio is sampled at **16 kHz**.
+- The original recordings cover **50 environmental-sound classes**, grouped broadly into animals, natural soundscapes and water, human non-speech sounds, interior/domestic sounds, and exterior/urban noises.
+
+The original ESC-50 release instead provides **2,000 individual 5-second recordings** in mono WAV format at **44.1 kHz**, with 40 recordings per class and five predefined folds. The Kaggle version concatenates those recordings by class and converts them to 16 kHz WAV files. See the [original ESC-50 repository](https://github.com/karolpiczak/ESC-50) for the dataset description and citation.
+
+**License:** The Kaggle listing identifies the dataset as **CC BY-NC-SA 4.0**. Check the dataset's current license and attribution requirements before redistributing any audio or derived data.
 
 ---
 
 ## Methodology
 
-The proposed pipeline consists of the following stages:
+### Video feature processing
 
-### 1. Feature Extraction
+- Video frames are represented by 2048-dimensional CNN features.
+- The existing video model is a BiLSTM with multi-head self-attention.
+- The model is trained as a reconstruction model using mean squared error (MSE).
+- Video frame importance is calculated from reconstruction error.
 
-* Video frames are processed using a CNN backbone (ResNet).
-* Frame-level features are extracted and stored as `.npy` files.
-* Feature extraction is performed **offline** and is not included in this repository.
+The original video training configuration in `src/config.py` includes:
 
-### 2. Temporal Modeling
+| Parameter | Value |
+|---|---:|
+| Feature dimension | 2048 |
+| Sequence length | 150 |
+| Sliding-window stride | 125 |
+| Epochs | 50 |
+| Batch size | 1 |
+| Learning rate | 0.00001 |
 
-* Sliding windows are applied to long feature sequences.
-* A **Bidirectional LSTM (BiLSTM)** captures forward and backward temporal context.
-* **Multi-Head Self-Attention** enhances long-range temporal dependency modeling.
+### Audio feature processing
 
-### 3. Importance Estimation
+- Audio is loaded and resampled to 16 kHz.
+- 13 MFCC coefficients are extracted with a hop length of 512.
+- MFCC features are normalized per audio file and saved as NumPy arrays.
+- Audio training uses overlapping windows of 200 MFCC frames with a stride of 100.
 
-* The model is trained to reconstruct input features using **Mean Squared Error (MSE)** loss.
-* Frame-wise **reconstruction error** is used as an importance score.
-* Higher reconstruction error ⇒ higher semantic importance.
+The audio reconstruction model uses:
 
-### 4. Segmentation and Summary Generation
+| Parameter | Value |
+|---|---:|
+| MFCC feature dimension | 13 |
+| BiLSTM units | 64 |
+| Attention heads | 2 |
+| Window length | 200 |
+| Window stride | 100 |
+| Epochs | 50 |
+| Batch size | 32 |
+| Learning rate | 0.0001 |
+| Loss | Mean squared error |
 
-* **Kernel Temporal Segmentation (KTS)** detects scene boundaries.
-* A **knapsack optimization** selects the most important segments under a fixed summary length budget (15% of the video duration).
+Audio importance is calculated from the absolute reconstruction error. Errors from overlapping windows are averaged to obtain frame-level audio importance scores.
 
----
+### Multimodal fusion and summary selection
 
-## Dataset
+The multimodal evaluation implementation:
 
-This framework is evaluated on standard video summarization benchmarks:
+1. Calculates video reconstruction-error scores.
+2. Calculates audio reconstruction-error scores.
+3. Aligns audio importance scores to the video-feature timeline.
+4. Normalizes the two importance sequences.
+5. Combines the scores using the configured weights:
+   - Video: 0.75
+   - Audio: 0.25
+6. Applies Kernel Temporal Segmentation (KTS).
+7. Selects segments using a knapsack-based duration budget.
 
-### SumMe Dataset
-
-* 25 consumer videos depicting real-life scenarios
-* Multiple user-annotated ground-truth summaries per video
-* Average video duration: ~2 minutes
-* Evaluation performed using Precision, Recall, and F1-score
-
-Dataset link:
-[https://zenodo.org/records/4884870](https://zenodo.org/records/4884870)
-
-### TVSum Dataset (optional extension)
-
-* 50 videos across 10 semantic categories (e.g., sports, news, cooking)
-* Each video annotated by 20 users with importance scores (1–5)
-
-Dataset link:
-[https://www.kaggle.com/datasets/andreymasyutin/tvsum-dataset](https://www.kaggle.com/datasets/andreymasyutin/tvsum-dataset)
-
-📌 **Note:** Datasets and extracted features are **not included** in this repository due to licensing and storage constraints.
-
----
-
-## Training
-
-The model is trained in a **fully unsupervised manner** to reconstruct CNN-extracted frame features using reconstruction loss.
-
-Run training using:
-
-```bash
-python src/train.py
-```
-
-### Configuration
-
-Training configuration (paths, hyperparameters, and output locations) can be modified via:
-
-```
-src/config.py
-```
-
-This centralized configuration makes the code **machine-independent** and **reproducible** across different systems.
-
----
-
-## Evaluation
-
-Evaluation follows the standard protocol used in **SumMe** and **TVSum** datasets:
-
-- Reconstruction error → frame importance
-- KTS-based temporal segmentation
-- Knapsack-based segment selection
-- Comparison with user summaries using **F1-score, Precision, and Recall**
-
-Due to differences in annotation formats, **separate evaluation scripts**
-are provided for each dataset.
-
-Run evaluation using:
-
-```bash
-python src/evaluate_summe.py   # SumMe evaluation
-python src/evaluate_tvsum.py   # TVSum evaluation
-
-```
-
-### Evaluation Output
-
-* Per-video evaluation results (per user)
-* Aggregate summary metrics
-* Results are saved as an **Excel file** in the `results/` directory
-
----
+The current experiment configuration uses a summary-duration ratio of 15% and a KTS penalty of 500. These are experiment settings and may need adjustment for other datasets or protocols.
 
 ## Repository Structure
 
-```
-video-summarization/
+```text
+multimodal-video-summarization/
+├── data/
+│   ├── summe/
+│   │   ├── video_features/
+│   │   ├── audio_features/
+│   │   └── annotations/
+│   └── tvsum/
+│       ├── video_features/
+│       ├── audio_features/
+│       └── ydata-tvsum50.mat
+├── results/
+│   └── models/
 ├── src/
-│   ├── model.py              # BiLSTM + Multi-Head Attention model
-│   ├── feature_extraction.py # Sliding-window feature loader
-│   ├── train.py              # Training pipeline
-│   ├── evaluate.py           # Evaluation & metrics
-│   ├── utils.py              # Helper functions
-│   └── config.py             # Centralized configuration
-├── data/        # datasets & features (not included)
-├── results/     # saved models and evaluation outputs
-└── README.md
+│   ├── config.py
+│   ├── model.py
+│   ├── feature_extraction.py
+│   ├── train.py
+│   ├── evaluate_summe.py
+│   ├── evaluate_tvsum.py
+│   ├── audio_feature_extraction.py
+│   ├── audio_model.py
+│   ├── train_audio.py
+│   ├── audio_importance.py
+│   ├── multimodal_evaluation.py
+│   ├── evaluate_multimodal_summe.py
+│   ├── evaluate_multimodal_tvsum.py
+│   └── utils.py
+├── .gitignore
+├── LICENSE
+├── README.md
+└── requirements.txt
 ```
 
----
+Dataset files, extracted features, trained model checkpoints, and generated evaluation results are not included in the repository.
 
-## Requirements
+## Installation
 
-Key dependencies include:
+Python 3.10 or newer is recommended.
 
-* TensorFlow / Keras
-* NumPy
-* SciPy
-* Pandas
-* Ruptures
-* Matplotlib
+Create and activate a virtual environment:
 
-Install all dependencies using:
+```bash
+python -m venv .venv
+```
+
+Windows CMD:
+
+```cmd
+.venv\Scripts\activate
+```
+
+macOS/Linux:
+
+```bash
+source .venv/bin/activate
+```
+
+Install the required packages:
 
 ```bash
 pip install -r requirements.txt
 ```
 
----
+TensorFlow GPU acceleration depends on the TensorFlow, CUDA, cuDNN, and NVIDIA driver versions installed on the machine. CPU execution may also be used.
 
-## Citation
+## Preparing Features
 
-If you use this code or methodology in your research, please cite:
+### Video features
 
-```
-@misc{reconstruction_aware_video_summarization,
-  title  = {Reconstruction-Aware Multi-Head Attention for Unsupervised Video Summarization},
-  author = {Amritkar, Manjusha},
-  year   = {2026}
-}
+The video training and evaluation scripts expect precomputed NumPy feature files. Each video feature file should contain a two-dimensional array with shape:
+
+```text
+(number_of_frames, 2048)
 ```
 
----
+Use the feature extraction and data preparation workflow appropriate to the dataset. The original repository's `src/feature_extraction.py` creates sliding windows from already-extracted feature arrays; it does not extract CNN features from raw video files.
+
+### Audio features
+
+Place the source audio files in a directory and run:
+
+```bash
+python src/audio_feature_extraction.py \
+    --input-dir path/to/audio_files \
+    --output-dir data/audio_features
+```
+
+Windows CMD example:
+
+```cmd
+python src/audio_feature_extraction.py --input-dir path\to\audio_files --output-dir data\audio_features
+```
+
+Each audio file produces a `.npy` file containing MFCC features with shape:
+
+```text
+(number_of_mfcc_frames, 13)
+```
+
+Ensure that feature filenames correspond to the video names used by the evaluation scripts.
+
+## Training
+
+### Train the video model
+
+Configure the feature directories and training settings in `src/config.py`, then run:
+
+```bash
+python src/train.py
+```
+
+The default video model output path is configured by `MODEL_SAVE_PATH` in `src/config.py`.
+
+### Train the audio model
+
+Prepare MFCC `.npy` files, then run:
+
+```bash
+python src/train_audio.py \
+    --feature-dir data/audio_features \
+    --model-path results/models/audio_bilstm_attention.keras \
+    --history-path results/audio_train_history.npy
+```
+
+The audio training script trains on sliding windows generated from the MFCC files in the specified directory. It saves the trained Keras model and training history.
+
+## Evaluation
+
+### Video-only evaluation
+
+The original video-only evaluation scripts are retained:
+
+```bash
+python src/evaluate_summe.py
+python src/evaluate_tvsum.py
+```
+
+Review the dataset and model paths in the corresponding scripts and configuration before running them.
+
+### Multimodal SumMe evaluation
+
+```bash
+python src/evaluate_multimodal_summe.py \
+    --video-feature-dir data/summe/video_features \
+    --audio-feature-dir data/summe/audio_features \
+    --annotation-dir data/summe/annotations \
+    --video-model results/models/video_summarization.keras \
+    --audio-model results/models/audio_bilstm_attention.keras \
+    --output results/summe_multimodal_results.xlsx
+```
+
+### Multimodal TVSum evaluation
+
+```bash
+python src/evaluate_multimodal_tvsum.py \
+    --video-feature-dir data/tvsum/video_features \
+    --audio-feature-dir data/tvsum/audio_features \
+    --annotation-file data/tvsum/ydata-tvsum50.mat \
+    --video-model results/models/video_summarization.keras \
+    --audio-model results/models/audio_bilstm_attention_tvsumme.keras \
+    --output results/tvsum_multimodal_results.xlsx
+```
+
+The command-line paths are examples and should be changed to match the files available locally. Evaluation requires the corresponding feature arrays, annotation files, and compatible trained model checkpoints.
+
+## Results and Evaluation Notes
+
+The evaluation scripts export per-video and per-user precision, recall, and F1 values to Excel workbooks.
+
+The multimodal evaluation code uses a segment-overlap precision/recall/F1 calculation implemented in `src/utils.py`. This is the metric implemented by this repository; it should not automatically be described as identical to every standard SumMe or TVSum benchmark evaluation protocol.
+
+For reproducible experiments, record:
+
+- Dataset version and preprocessing procedure.
+- Training and evaluation splits.
+- Feature extraction settings.
+- Model checkpoint used.
+- Audio/video fusion weights.
+- Summary-duration ratio and KTS penalty.
+- Evaluation metric and aggregation procedure.
+
+## Limitations
+
+- Datasets, raw media, extracted features, and trained checkpoints are not distributed in this repository.
+- Audio/video alignment uses the feature timeline and duration-based mapping implemented in the source code. Alignment quality depends on the correspondence between the audio and video files.
+- Evaluation requires model checkpoints compatible with the model-loading method used by the selected evaluation script.
+- The source code and documented commands should be validated in the target environment with the required datasets and checkpoints before reporting experimental results.
+
+## Dataset references
+
+- SumMe: [Zenodo dataset record](https://zenodo.org/records/4884870).
+- TVSum: [Kaggle dataset page](https://www.kaggle.com/datasets/andreymasyutin/tvsum-dataset).
+- ESC-50: K. J. Piczak, “ESC: Dataset for Environmental Sound Classification,” *Proceedings of the 23rd ACM International Conference on Multimedia*, 2015. [DOI: 10.1145/2733373.2806390](https://doi.org/10.1145/2733373.2806390).
+- Kaggle ESC-50 distribution: [mmoreaux/environmental-sound-classification-50](https://www.kaggle.com/datasets/mmoreaux/environmental-sound-classification-50).
 
 ## License
 
-This repository is intended for **academic and research purposes only**.
+See the `LICENSE` file for license information.

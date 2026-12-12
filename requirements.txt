@@ -1,18 +1,16 @@
-# Core deep learning
+# Deep learning
 tensorflow>=2.10
 
-# Numerical computation
+# Numerical computation and audio processing
 numpy
 scipy
+librosa
 
-# Data handling
+# Data handling and evaluation
 pandas
-
-# Video summarization utilities
+h5py
 ruptures
 
-# Visualization (optional but common in research)
+# Visualization and result export
 matplotlib
-
-# Excel output support
 xlsxwriter

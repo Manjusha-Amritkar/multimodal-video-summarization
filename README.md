@@ -1,4 +1,4 @@
-# Multimodal Video Summarization
+# Reconstruction-Guided Audio-Visual Fusion for Unsupervised Video Summarization
 
 An unsupervised video summarization project that combines visual and audio information to identify important portions of a video and generate a shorter summary.
 
@@ -36,7 +36,7 @@ Dataset: [SumMe (Zenodo)](https://zenodo.org/records/4884870)
 - Each video has importance annotations from **20 users**, using scores from **1 to 5**.
 - The evaluation code reads the `ydata-tvsum50.mat` annotation file.
 
-Dataset: [TVSum (Kaggle)](https://www.kaggle.com/datasets/andreymasyutin/tvsum-dataset)
+Dataset: [TVSum]((https://github.com/yalesong/tvsum))
 
 ### Audio dataset: ESC-50 (Kaggle version)
 
@@ -61,6 +61,7 @@ The original ESC-50 release instead provides **2,000 individual 5-second recordi
 ### Video feature processing
 
 - Video frames are represented by 2048-dimensional CNN features.
+- users must obtain or generate the 2048-dimensional ResNet-50 features before running the video-model training and evaluation scripts
 - The existing video model is a BiLSTM with multi-head self-attention.
 - The model is trained as a reconstruction model using mean squared error (MSE).
 - Video frame importance is calculated from reconstruction error.
@@ -107,9 +108,7 @@ The multimodal evaluation implementation:
 2. Calculates audio reconstruction-error scores.
 3. Aligns audio importance scores to the video-feature timeline.
 4. Normalizes the two importance sequences.
-5. Combines the scores using the configured weights:
-   - Video: 0.75
-   - Audio: 0.25
+5. Combines the normalized importance scores using a weighted late-fusion strategy. The visual and audio weights are configurable and sum to 1.0. In the reported experiments, multiple visual-weight settings (0.50, 0.60, 0.65, 0.70, 0.75, and 0.80) were evaluated, with the best-performing configuration using a visual weight of 0.80 and an audio weight of 0.20.
 6. Applies Kernel Temporal Segmentation (KTS).
 7. Selects segments using a knapsack-based duration budget.
 
@@ -153,6 +152,24 @@ multimodal-video-summarization/
 
 Dataset files, extracted features, trained model checkpoints, and generated evaluation results are not included in the repository.
 
+### Description of Main Source Files
+
+| File | Description |
+|---|---|
+| `config.py` | Defines model and video-training configuration parameters. |
+| `model.py` | Implements the visual BiLSTM reconstruction model with multi-head attention. |
+| `feature_extraction.py` | Prepares sliding-window sequences from precomputed visual feature arrays. |
+| `train.py` | Trains the visual reconstruction model. |
+| `audio_feature_extraction.py` | Extracts MFCC features from audio files. |
+| `audio_model.py` | Implements the audio BiLSTM reconstruction model with multi-head attention. |
+| `train_audio.py` | Trains the audio reconstruction model. |
+| `audio_importance.py` | Estimates audio importance scores from reconstruction errors. |
+| `multimodal_evaluation.py` | Implements multimodal importance fusion and summary evaluation. |
+| `evaluate_multimodal_summe.py` | Evaluates the multimodal framework on SumMe. |
+| `evaluate_multimodal_tvsum.py` | Evaluates the multimodal framework on TVSum. |
+| `utils.py` | Contains supporting evaluation and summary-generation functions.
+
+
 ## Installation
 
 Python 3.10 or newer is recommended.
@@ -182,6 +199,12 @@ pip install -r requirements.txt
 ```
 
 TensorFlow GPU acceleration depends on the TensorFlow, CUDA, cuDNN, and NVIDIA driver versions installed on the machine. CPU execution may also be used.
+
+## Experimental Environment
+
+The framework was implemented using Python 3.10 and TensorFlow/Keras 2.10. The experiments were conducted on a system equipped with an AMD Ryzen 7 processor, 24 GB RAM, a 500 GB NVMe SSD, and an NVIDIA GeForce RTX 4050 GPU with 6 GB VRAM. The operating system used was Windows 11.
+
+For reproducibility, the software versions, hardware configuration, and relevant training parameters should be recorded when running the experiments. GPU execution depends on the installed TensorFlow, CUDA, cuDNN, and NVIDIA driver versions.
 
 ## Preparing Features
 
@@ -283,21 +306,38 @@ python src/evaluate_multimodal_tvsum.py \
 
 The command-line paths are examples and should be changed to match the files available locally. Evaluation requires the corresponding feature arrays, annotation files, and compatible trained model checkpoints.
 
+## Expected Outputs
+
+The training scripts save the trained reconstruction models and training-history information to the configured output directories. The evaluation scripts generate Excel workbooks containing per-video and per-user precision, recall, and F1-score results.
+
+The output locations and filenames can be modified through the command-line arguments or configuration settings. Users should ensure that the required datasets, feature arrays, annotations, and compatible model checkpoints are available before running the evaluation scripts.
+
 ## Results and Evaluation Notes
 
 The evaluation scripts export per-video and per-user precision, recall, and F1 values to Excel workbooks.
 
 The multimodal evaluation code uses a segment-overlap precision/recall/F1 calculation implemented in `src/utils.py`. This is the metric implemented by this repository; it should not automatically be described as identical to every standard SumMe or TVSum benchmark evaluation protocol.
 
-For reproducible experiments, record:
+## Reproducibility
 
-- Dataset version and preprocessing procedure.
-- Training and evaluation splits.
-- Feature extraction settings.
-- Model checkpoint used.
-- Audio/video fusion weights.
-- Summary-duration ratio and KTS penalty.
-- Evaluation metric and aggregation procedure.
+To reproduce the experiments reported in the associated research article, use the dataset versions, preprocessing settings, model configurations, and evaluation procedures described in the manuscript.
+
+The following experimental settings should be kept consistent:
+
+- Visual feature dimension: 2048.
+- Audio feature dimension: 13 MFCC coefficients.
+- Audio sampling rate: 16 kHz.
+- Audio window length and stride: 200 and 100 MFCC frames, respectively.
+- Visual model sequence length and stride: 150 and 125 frames, respectively.
+- Audio model: BiLSTM with 64 units and 2 attention heads.
+- Audio model training: 50 epochs, batch size 32, learning rate 0.0001, and mean squared error loss.
+- Fusion weights: evaluate the configurations specified in the research article.
+- Summary duration: 15% of the original video duration.
+- KTS penalty: 500.
+
+The visual reconstruction model is reused from the previously trained visual-only framework. The corresponding trained visual-model checkpoint must therefore be provided or generated before multimodal evaluation.
+
+For exact reproduction, users should also use the same dataset annotations, audio/video feature alignment, model checkpoints, and segment-overlap evaluation procedure described in the manuscript.
 
 ## Limitations
 
@@ -308,10 +348,16 @@ For reproducible experiments, record:
 
 ## Dataset references
 
-- SumMe: [Zenodo dataset record](https://zenodo.org/records/4884870).
-- TVSum: [Kaggle dataset page](https://www.kaggle.com/datasets/andreymasyutin/tvsum-dataset).
-- ESC-50: K. J. Piczak, “ESC: Dataset for Environmental Sound Classification,” *Proceedings of the 23rd ACM International Conference on Multimedia*, 2015. [DOI: 10.1145/2733373.2806390](https://doi.org/10.1145/2733373.2806390).
-- Kaggle ESC-50 distribution: [mmoreaux/environmental-sound-classification-50](https://www.kaggle.com/datasets/mmoreaux/environmental-sound-classification-50).
+## References
+
+1. SumMe dataset: Gygli et al., "Creating Summaries from User Videos," ECCV, 2014. Dataset record: https://doi.org/10.5281/zenodo.4884870.
+
+2. TVSum dataset: Song et al., "TVSum: Summarizing Web Videos Using Titles," IEEE Conference on Computer Vision and Pattern Recognition (CVPR), 2015. Original dataset repository: https://github.com/yalesong/tvsum.
+
+3. ESC-50 dataset: Piczak, K. J. (2015). "ESC: Dataset for Environmental Sound Classification." Proceedings of the 23rd ACM International Conference on Multimedia, pp. 1015–1018. https://doi.org/10.1145/2733373.2806390.
+
+4. AV-ReTAS implementation: https://github.com/Manjusha-Amritkar/multimodal-video-summarization.
+
 
 ## License
 

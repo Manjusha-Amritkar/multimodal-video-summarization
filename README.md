@@ -28,7 +28,7 @@ The project uses video summarization benchmarks for evaluation and the ESC-50 en
 - Used to evaluate generated summaries against human annotations.
 - The evaluation code reports precision, recall, and F1-score.
 
-Dataset: [SumMe (Zenodo)](https://zenodo.org/records/4884870)
+Dataset: [SumMe] (https://www.kaggle.com/datasets/python16/summe-videos-and-tvsum-videos))
 
 #### TVSum
 
